@@ -2,7 +2,6 @@ import React, {useState, useEffect, useContext, useReducer} from 'react';
 import SideBarMenu from "./partials/SideBarMenu";
 import Toolbar from './partials/Toolbar';
 import io from 'socket.io-client';
-import axios from 'axios';
 import { Device, Call } from '@twilio/voice-sdk';
 //import { toast } from 'react-toastify';
 import { Modal as HeroModal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button as HeroButton, Tooltip, addToast, ToastProvider } from "@heroui/react";
@@ -650,31 +649,15 @@ const onBlur = () => {window.localStorage.setItem('tabIsActive', false);/*consol
     }, [callC, connCall]);
 
     useEffect( () => {
-
-      async function loadData(){
-            if(onConnect){
-                try{
-                    window.addEventListener("focus", onFocus);
-                    window.addEventListener("blur", onBlur);
-                    window.localStorage.setItem('tabIsActive', false)
-                    onFocus();
-                
-                    const result = await axios(process.env.REACT_APP_CENTRALITA+'/agent/me/service');
-                    if(result.status === 200 && isInbound){
-                        setComponent({...initializeComponent, home : true});
-                        SocketActions.connectToSocket();
-                    }else{
-                        return window.location.href = '/login';   
-                    }
-                }catch(err){
-                    return window.location.href = '/login';
-                }
-            }
-        }
-       //loadData();}
-        //
-        loadData();
-        //return   loadData();// () => {console.log('desmontando')}
+        window.addEventListener('focus', onFocus);
+        window.addEventListener('blur', onBlur);
+        onFocus();
+        setComponent({...initializeComponent, home: true});
+        SocketActions.connectToSocket();
+        return () => {
+            window.removeEventListener('focus', onFocus);
+            window.removeEventListener('blur', onBlur);
+        };
     },[]);
 
     useEffect( () => {
