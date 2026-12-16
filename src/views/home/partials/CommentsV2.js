@@ -17,7 +17,7 @@ import moment from 'moment';
 import ElapsedTime from './ElapsedTime';
 import SlashCommandMenu from './SlashCommandMenu';
 
-const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, setSidCall, boxMessage, vFolio, userInfo, availableCh, setMessageToSend, messageToSend, assignmentTime: propAssignmentTime, removeFolioAssignmentTime, hasTextContent, setHasTextContent, quicklyAnswer }) => {
+const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, setSidCall, boxMessage, vFolio, userInfo, availableCh, setMessageToSend, messageToSend, assignmentTime: propAssignmentTime, submitClose, hasTextContent, setHasTextContent, quicklyAnswer }) => {
    console.log('messageToSend', messageToSend);
     const listFolios = useContext(ListFoliosContext);
     const socket = useContext(SocketContext);
@@ -51,8 +51,6 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
     const [classification, setClassification] = useState(-1);
     const [formClassification, setFormClassification] = useState({});
     const [isFolioAttachedAgent, setIsFolioAttachedAgent] = useState(false);
-    const [message, setMessage] = useState(null);
-    const [isOpenError, setIsOpenError] = useState(false);
     const [infoForm, setInfoForm] = useState(null);
     const [showBtnUn, setShowBtnUn] = useState(false);
     const pipelineAssign = userInfo.service?.pipeline;
@@ -736,6 +734,8 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
     };
 
     const closeFolio = () => {
+        const started = performance.now();
+        if (isEndingFolio) return;
         if (classification === -1) {
             alert('Selecciona una clasificación');
             return false;
@@ -776,14 +776,12 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
             if (!localV) { return false; }
         }
 
-        setIsEndingFolio(true);
         let actionClose = '';
         let _channel = fullFolio.folio.channel.title;
         let _queue = getLabelQueue();
         let _anchorPerson = fullFolio.folio.person.anchor;
         let _aliasIdPerson = fullFolio.folio.person.aliasId;
         let _fromInbox = fullFolio.folio.fromInbox;
-        let _fromPipeline = fullFolio.folio.fromPipeline;
         if (typeClose === 'guardar') {
             actionClose = 'save';
         }
@@ -795,7 +793,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
         if (selectedStage) {
             isFolioToPipeline = selectedStage;
         }
-        socket.connection.emit('closeFolio', {
+        const request = {
             folio: folio._id,
             token: window.localStorage.getItem('sdToken'),
             actionClose,
@@ -810,34 +808,9 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
             isFolioToPipeline,
             fromPipelineStage: selectedStage ? selectedStage : null,
             fromPipelineId: pipelineAssign ? pipelineAssign : null,
-        }, (result) => {
-            if (!result.success) {
-                setMessage(result.message);
-                setIsOpenError(true);
-                return false;
-            }
-
-            // Emit stats event for save/finalize after successful close
+        };
+        const onSuccess = () => {
             try {
-                const eventType = actionClose === 'end' ? 'folio:finalize' : 'folio:save';
-                const nowISO = new Date().toISOString();
-
-                const payload = {
-                    token: window.localStorage.getItem('sdToken'),
-                    type: eventType,
-                    agentId: userInfo?._id,
-                    folioId: folio?._id,
-                    serviceId: userInfo?.service?.id,
-                    eventAt: nowISO
-                };
-                if (eventType === 'folio:finalize') {
-                    payload.finalizedAt = nowISO;
-                } else {
-                    payload.savedAt = nowISO;
-                }
-
-                socket.connection.emit('stats:event', payload);
-
                 // If finalizing, cancel any reminder tied to this folio
                 if (actionClose === 'end' && process.env.REACT_APP_CENTRALITA) {
                     axios.put(`${process.env.REACT_APP_CENTRALITA}/reminders/cancelByFolio`, {
@@ -848,7 +821,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                     });
                 }
             } catch (e) {
-                console.warn('stats:event emit failed (closeFolio):', e);
+                console.warn('No se pudo cancelar el recordatorio.');
             }
 
             // If saving and reminder is enabled, create the reminder via centralita REST
@@ -972,19 +945,21 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                 console.warn('Failed to create reminder:', e);
             }
 
-            // Remove the assignment time before updating the list
-            if (removeFolioAssignmentTime) {
-                removeFolioAssignmentTime(folio._id);
-            }
-
-            let index = listFolios.current.findIndex((x) => x.folio._id === folio._id);
-            listFolios.current.splice(index, 1);
             setFormClassification({});
-            setRefresh(Math.random());
             setOpenModal(false);
             setInfoForm(null);
             setIsEndingFolio(false);
             setIsFolioAttachedAgent(false);
+        };
+
+        setIsEndingFolio(true);
+        submitClose({
+            connection: socket.connection, row: fullFolio, request, started, onSuccess,
+            onFailure: (reason) => {
+                setIsEndingFolio(false);
+                setMessageError(reason);
+                setOpenModalError(true);
+            },
         });
     };
 
@@ -2304,7 +2279,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                                 </ModalBody>
                                 <ModalFooter>
                                     <HeroButton color="danger" variant="light" onPress={onClose}>Cancelar</HeroButton>
-                                    <HeroButton color="primary" onPress={() => closeFolio(onClose)} isLoading={isEndingFolio} disabled={isEndingFolio}>
+                                    <HeroButton color="primary" onPress={closeFolio} isLoading={isEndingFolio} disabled={isEndingFolio}>
                                         {typeClose === 'guardar' ? 'Guardar y Cerrar' : 'Finalizar'}
                                     </HeroButton>
                                 </ModalFooter>

@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useState, useRef, useMemo } from 'react';
 import { Avatar, Badge, Button as HeroButton, Input, Switch, Dropdown, DropdownTrigger, DropdownMenu, DropdownItem, Tooltip } from "@heroui/react";
 import { Paperclip, Send, XCircle, Save, LogOut, AlertTriangle, Mail, Globe, Box, Inbox, MessageCircle, MessageCircleOff, PhoneCall, MailOpen, Sparkles, MessageSquare, Search, Calendar, Clock } from 'lucide-react';
 import Comments from './CommentsV2';
+import useFolioClose from '../../../hooks/useFolioClose';
 import Tools from './ToolsV2';
 import axios from 'axios';
 import { loadFolioAssignmentTimes, saveFolioAssignmentTimes, clearFolioAssignmentTimes } from './../../../utils/folioUtils';
@@ -84,6 +85,9 @@ const HomeViewer = ({ isConnected, show, refresh, setRefresh, onCall, setOnCall,
         });
     };
 
+    const submitClose = useFolioClose(listFolios, userInfo, removeFolioAssignmentTime, setRefresh);
+    const folioIdsKey = listFolios.current?.map(f => f.folio?._id).join(',');
+
     // Persist assignment times to localStorage whenever they change.
     useEffect(() => {
         saveFolioAssignmentTimes(folioAssignmentTimes);
@@ -126,7 +130,7 @@ const HomeViewer = ({ isConnected, show, refresh, setRefresh, onCall, setOnCall,
             setFolioAssignmentTimes(updatedTimes);
         }
         // We depend on the raw list of folios. The join is a stable dependency.
-    }, [listFolios && listFolios.current && listFolios.current?.map(f => f.folio?._id).join(',')]);
+    }, [folioIdsKey]);
 
     const hideTools = () => {
         setToolsOpen(!toolsOpen);
@@ -211,8 +215,6 @@ const HomeViewer = ({ isConnected, show, refresh, setRefresh, onCall, setOnCall,
         prevUnreadRef.current = unReadFolios;
     });
 
-    const foliosCount = listFolios.current ? listFolios.current.length : 0;
-
     const processedFolios = useMemo(() => {
         if (!listFolios.current) return [];
 
@@ -253,7 +255,7 @@ const HomeViewer = ({ isConnected, show, refresh, setRefresh, onCall, setOnCall,
             const dateB = new Date(b.folio?.lastMessage?.date || 0);
             return dateB - dateA;
         });
-    }, [foliosCount, filterText, showUnreadOnly, sortBy, unReadFolios]);
+    }, [folioIdsKey, filterText, showUnreadOnly, sortBy, unReadFolios]);
 
     return (
         <div style={{ display: show ? 'flex' : 'none' }} className="bd-workspace h-[calc(100vh-80px)] w-full overflow-hidden relative">
@@ -496,7 +498,7 @@ const HomeViewer = ({ isConnected, show, refresh, setRefresh, onCall, setOnCall,
                                          availableCh={availableCh}
                                          quicklyAnswer={activeFolioData.QuicklyAnswer}
                                          assignmentTime={folioAssignmentTimes[activeFolioData.folio._id]}
-                                         removeFolioAssignmentTime={removeFolioAssignmentTime}
+                                         submitClose={submitClose}
                                      />
                                 </div>
                                 {toolsOpen && (
