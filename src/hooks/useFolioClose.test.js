@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import useFolioClose from './useFolioClose';
 
-function setup({ actionClose = 'end', connected = true, only = false } = {}) {
+function setup({ actionClose = 'end', connected = true, only = false, legacy = false } = {}) {
   const row = { folio: { _id: 'A' } };
   const other = { folio: { _id: 'B' } };
   const list = { current: only ? [row] : [row, other] };
@@ -14,7 +14,7 @@ function setup({ actionClose = 'end', connected = true, only = false } = {}) {
   const onFailure = jest.fn();
   const connection = {
     connected,
-    timeout: jest.fn().mockReturnThis(),
+    timeout: legacy ? undefined : jest.fn().mockReturnThis(),
     emit: jest.fn((name, data, cb) => {
       if (name === 'closeFolio') reply = cb;
       if (name === 'stats:event') stats.push({ data, removed: !screen.queryByText('A') });
@@ -114,13 +114,37 @@ test('una respuesta tardía no retira la última fila ni una reasignación del m
 
 test('Guardar conserva el protocolo y registra una sola vez folio:save', () => {
   const inbox = setup({ actionClose: 'save' });
-  expect(inbox.connection.timeout).not.toHaveBeenCalled();
+  expect(inbox.connection.timeout).toHaveBeenCalledWith(90000);
   expect(inbox.connection.emit.mock.calls[0][1]).not.toHaveProperty('closeAck');
-  inbox.ack({ success: true, folio: { _id: 'A' } });
+  inbox.ack(null, { success: true, folio: { _id: 'A' } });
   expect(inbox.stats).toHaveLength(1);
   expect(inbox.stats[0].data.type).toBe('folio:save');
   expect(inbox.stats[0].data).not.toHaveProperty('meta');
   expect(screen.queryByText('A')).toBeNull();
+});
+
+test.each([[new Error('timeout'), undefined], [null, { success: true }], [null, { success: true, folio: { _id: 'B' } }],
+  [null, { success: true, ignored: true, folio: { _id: 'A' } }]])('Guardar no repite ni crea recordatorio sin acuse del folio %#', (err, result) => {
+  const inbox = setup({ actionClose: 'save' });
+  inbox.ack(err, result);
+  inbox.ack(null, { success: true, folio: { _id: 'A' } });
+  expect(inbox.onFailure).toHaveBeenCalledWith(expect.stringContaining('guardado'));
+  expect(inbox.connection.emit).toHaveBeenCalledTimes(1);
+  expect(inbox.list.current).toHaveLength(2);
+  expect(inbox.onSuccess).not.toHaveBeenCalled();
+});
+
+test('Guardar libera la espera incluso con un socket anterior sin timeout', () => {
+  jest.useFakeTimers();
+  const inbox = setup({ actionClose: 'save', legacy: true });
+  act(() => { jest.advanceTimersByTime(90000); });
+  inbox.ack({ success: true, folio: { _id: 'A' } });
+  expect(inbox.onFailure).toHaveBeenCalledTimes(1);
+  expect(inbox.onSuccess).not.toHaveBeenCalled();
+  expect(inbox.list.current).toHaveLength(2);
+  fireEvent.click(screen.getByText('Cerrar'));
+  inbox.ack({ success: true, folio: { _id: 'A' } });
+  expect(inbox.onSuccess).toHaveBeenCalledTimes(1);
 });
 
 test('si cambia de vista conserva una estadística sin inventar el tiempo de salida', () => {

@@ -55,6 +55,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
     const [showBtnUn, setShowBtnUn] = useState(false);
     const pipelineAssign = userInfo.service?.pipeline;
     const assignPrivateAlways = userInfo.assignPrivateAlways;
+    const saveToPrivate = Boolean(assignPrivateAlways || isFolioAttachedAgent);
     const infoPipeline = folio.service.pipelines.find((x) => x._id === pipelineAssign);
     const [listStage] = useState(infoPipeline ? infoPipeline.pipelines : false);
     const [selectedStage, setSelectedStage] = useState(null);
@@ -736,7 +737,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
     const closeFolio = () => {
         const started = performance.now();
         if (isEndingFolio) return;
-        if (classification === -1) {
+        if (String(classification) === '-1') {
             alert('Selecciona una clasificación');
             return false;
         }
@@ -757,7 +758,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                         case 'number':
                             return formClassification[xField._id].trim() === '' ? { success: false, id: xField, message: 'Agregue un valor al campo "' + xField.label + '"' } : { success: true };
                         case 'select':
-                            return formClassification[xField._id] === -1 ? { success: false, id: xField, message: 'Seleccione una opción en "' + xField.label + '"' } : { success: true };
+                            return String(formClassification[xField._id]) === '-1' ? { success: false, id: xField, message: 'Seleccione una opción en "' + xField.label + '"' } : { success: true };
                     }
                 } else {
                     return true;
@@ -789,25 +790,23 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
             actionClose = 'end';
         }
 
-        let isFolioToPipeline = false;
-        if (selectedStage) {
-            isFolioToPipeline = selectedStage;
-        }
+        const privateSave = actionClose === 'save' && saveToPrivate;
+        const isFolioToPipeline = !privateSave && selectedStage ? selectedStage : false;
         const request = {
             folio: folio._id,
             token: window.localStorage.getItem('sdToken'),
             actionClose,
             classification,
             formClassification,
-            isFolioAttachedAgent,
+            isFolioAttachedAgent: actionClose === 'save' ? saveToPrivate : isFolioAttachedAgent,
             _channel,
             _queue,
             _anchorPerson,
             _aliasIdPerson,
             _fromInbox,
             isFolioToPipeline,
-            fromPipelineStage: selectedStage ? selectedStage : null,
-            fromPipelineId: pipelineAssign ? pipelineAssign : null,
+            fromPipelineStage: isFolioToPipeline || null,
+            fromPipelineId: !privateSave && pipelineAssign ? pipelineAssign : null,
         };
         const onSuccess = () => {
             try {
@@ -826,7 +825,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
 
             // If saving and reminder is enabled, create the reminder via centralita REST
             try {
-                if (actionClose === 'save' && reminderEnabled && isFolioAttachedAgent && process.env.REACT_APP_CENTRALITA) {
+                if (actionClose === 'save' && reminderEnabled && saveToPrivate && process.env.REACT_APP_CENTRALITA) {
                     // Validation: preset required
                     if (!reminderPreset) {
                         addToast({ title: 'Selecciona un tiempo', description: 'Debes seleccionar un tiempo para el recordatorio', color: 'warning' });
@@ -904,12 +903,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                     }
 
                     const token = window.localStorage.getItem('sdToken');
-                    // Log the folio ID for debugging
-                    console.log('Creating reminder with folioId:', folio?._id, 'type:', typeof folio?._id);
-                    
-                    // Get personId from folio if available
                     const personId = folio?.personId || folio?.person?._id || null;
-                    console.log('Creating reminder with personId:', personId, 'type:', typeof personId);
                     
                     axios.post(`${process.env.REACT_APP_CENTRALITA}/reminders`, {
                         folioId: folio?._id?.toString(), // Ensure it's a string for proper ObjectId conversion
@@ -922,7 +916,6 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
                     })
                     .then(response => {
-                        console.log('Reminder upserted successfully:', response.data);
                         const updated = response?.data?.updated;
                         const alias = response?.data?.reminder?.aliasPerson || '';
                         if (updated) {
@@ -1057,13 +1050,13 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
 
     const changeClassification = (idClass) => {
         const tmpClass = fullFolio.clasifications.find((x) => x._id === idClass);
-        if (tmpClass.form.length > 0) {
+        if (tmpClass?.form?.length > 0) {
             setInfoForm(tmpClass);
         } else {
             setInfoForm(null);
             setFormClassification({});
         }
-        setClassification(idClass);
+        setClassification(tmpClass ? idClass : -1);
     };
 
     const renderForm = (formData) => {
@@ -2242,7 +2235,7 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                                                 )}
                                             </div>
                                         )}
-                                        {!isFolioAttachedAgent && infoPipeline && typeClose === 'guardar' && (
+                                        {!saveToPrivate && infoPipeline && typeClose === 'guardar' && (
                                             <HeroSelect
                                                 label="Enviar a pipeline"
                                                 placeholder="Seleccione una etapa"
@@ -2264,9 +2257,6 @@ const CommentsV2 = ({ folio, fullFolio, onCall, setOnCall, setRefresh, sidCall, 
                                             onChange={(e) => {
                                                 const value = e.target.value;
                                                 changeClassification(value);
-                                                if (assignPrivateAlways) {
-                                                    setIsFolioAttachedAgent(assignPrivateAlways);
-                                                }
                                             }}
                                         >
                                             {(classification) => <SelectItem key={classification._id} value={classification._id}>{classification.text}</SelectItem>}

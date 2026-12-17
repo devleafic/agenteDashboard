@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from 'react';
 // Un timeout deja el resultado incierto. Nunca reintentar de forma automática.
 const CLOSE_TIMEOUT_MS = 90000;
 const UNCONFIRMED = 'No se pudo confirmar el cierre. Actualiza la bandeja y verifica el folio antes de volver a intentarlo.';
+const SAVE_UNCONFIRMED = 'No se pudo confirmar el guardado. Actualiza la bandeja y revisa el folio, el inbox privado y el recordatorio antes de volver a intentarlo.';
 const elapsed = (start, end) => Math.max(0, Math.round(end - start));
 
 function emitStats(connection, payload) {
@@ -47,6 +48,7 @@ export default function useFolioClose(listFolios, userInfo, removeAssignment, se
   return ({ connection, row, request, started, onSuccess, onFailure }) => {
     const id = request.folio;
     const end = request.actionClose === 'end';
+    const unconfirmed = end ? UNCONFIRMED : SAVE_UNCONFIRMED;
     if (pending.current.has(id)) return;
     if (!connection?.emit || connection.connected === false || !listFolios.current.includes(row)) {
       onFailure('Revisa tu conexión y actualiza la bandeja antes de continuar.');
@@ -55,19 +57,21 @@ export default function useFolioClose(listFolios, userInfo, removeAssignment, se
     pending.current.add(id);
     const sent = performance.now();
     let settled = false;
+    let saveTimer;
     const receive = (result) => {
       if (settled) return;
       settled = true;
+      if (saveTimer) clearTimeout(saveTimer);
       pending.current.delete(id);
       const ack = performance.now();
       if (!result?.success) {
         const uncertain = !result || /TIMEOUT|REQUEST_BUS|DATASTORAGE_/.test(result.error || '');
-        onFailure(uncertain ? UNCONFIRMED : result.message || 'No se pudo completar la operación.');
+        onFailure(uncertain ? unconfirmed : result.message || 'No se pudo completar la operación.');
         return;
       }
       const confirmedId = result.closeAck === 'compact-v1' ? result.folioId : result.folio?._id;
-      if ((end || confirmedId) && confirmedId !== id) {
-        onFailure(UNCONFIRMED);
+      if (result.ignored || confirmedId !== id) {
+        onFailure(unconfirmed);
         return;
       }
 
@@ -111,7 +115,13 @@ export default function useFolioClose(listFolios, userInfo, removeAssignment, se
       if (end) {
         connection.timeout(CLOSE_TIMEOUT_MS).emit('closeFolio', { ...request, closeAck: 'compact-v1' },
           (err, result) => receive(err ? null : result));
+      } else if (typeof connection.timeout === 'function') {
+        // Keep the historical save payload. Socket.IO removes a pending
+        // callback on timeout or disconnect, without resending the operation.
+        connection.timeout(CLOSE_TIMEOUT_MS).emit('closeFolio', request,
+          (err, result) => receive(err ? null : result));
       } else {
+        saveTimer = setTimeout(() => receive(null), CLOSE_TIMEOUT_MS);
         connection.emit('closeFolio', request, receive);
       }
     } catch {
